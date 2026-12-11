@@ -1,0 +1,164 @@
+name: Synchroniser les exécutables depuis Cloudflare R2
+
+on:
+  schedule:
+    - cron: "11 */4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scienceslab-r2-release-sync
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Comparer et publier les archives stables
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          files=(
+            "SciencesLab-Windows-x64.zip"
+            "SciencesLab-Mac-Apple-Silicon.zip"
+            "SciencesLab-Mac-Intel.zip"
+          )
+          base_url="https://pub-bc7fbe292fe348d5af83024025899960.r2.dev"
+          state_file="$RUNNER_TEMP/r2-etags.txt"
+          candidate_file=".github/r2-etags-pending.txt"
+          released_file=".github/r2-etags.txt"
+          mkdir -p "$RUNNER_TEMP/scienceslab-r2"
+
+          : > "$state_file"
+          for name in "${files[@]}"; do
+            headers="$RUNNER_TEMP/headers-$name.txt"
+            curl --fail --silent --show-error --location --head --retry 3 \
+              --dump-header "$headers" --output /dev/null "$base_url/$name"
+            etag="$(awk 'BEGIN { IGNORECASE=1 } /^etag:/ { value=$0 } END { gsub(/\r/, "", value); sub(/^[^:]*:[[:space:]]*/, "", value); gsub(/"/, "", value); print value }' "$headers")"
+            if [[ -z "$etag" ]]; then
+              echo "En-tête ETag absent pour $name." >&2
+              exit 1
+            fi
+            printf '%s\t%s\n' "$name" "$etag" >> "$state_file"
+          done
+
+          save_state() {
+            mkdir -p .github
+            cp "$state_file" "$released_file"
+            rm -f "$candidate_file"
+            git add "$released_file" "$candidate_file"
+            if ! git diff --cached --quiet; then
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git commit -m "chore: record synchronized SciencesLab archives"
+              git push origin HEAD:main
+            fi
+          }
+
+          if [[ -f "$released_file" ]] && cmp -s "$state_file" "$released_file"; then
+            if [[ -f "$candidate_file" ]]; then
+              rm -f "$candidate_file"
+              git add "$candidate_file"
+              git config user.name "github-actions[bot]"
+              git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+              git commit -m "chore: clear stale SciencesLab archive candidate"
+              git push origin HEAD:main
+            fi
+            echo "Les archives R2 correspondent déjà à la dernière version connue."
+            exit 0
+          fi
+
+          if [[ -f "$candidate_file" ]] && cmp -s "$state_file" "$candidate_file"; then
+            echo "Les mêmes archives sont restées en place depuis le contrôle précédent."
+          else
+            mkdir -p .github
+            cp "$state_file" "$candidate_file"
+            git add "$candidate_file"
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -m "chore: note pending SciencesLab archive update"
+            git push origin HEAD:main
+            echo "Changement détecté ; attente du prochain contrôle pour confirmer que les trois fichiers sont stables."
+            exit 0
+          fi
+
+          dist="$RUNNER_TEMP/scienceslab-r2"
+          for name in "${files[@]}"; do
+            curl --fail --silent --show-error --location --retry 3 \
+              --output "$dist/$name" "$base_url/$name"
+            unzip -tq "$dist/$name"
+          done
+          (
+            cd "$dist"
+            sha256sum "${files[@]}" > SHA256SUMS.txt
+          )
+
+          latest_tag="$(gh api "repos/$REPO/releases/latest" --jq .tag_name)"
+          previous="$RUNNER_TEMP/scienceslab-latest"
+          mkdir -p "$previous"
+          gh release download "$latest_tag" --pattern SHA256SUMS.txt --dir "$previous" --repo "$REPO"
+          previous_sums="$previous/SHA256SUMS.txt"
+          changed_count=0
+          for name in "${files[@]}"; do
+            old_hash="$(awk -v file="$name" '$2 == file { print $1 }' "$previous_sums")"
+            new_hash="$(awk -v file="$name" '$2 == file { print $1 }' "$dist/SHA256SUMS.txt")"
+            if [[ -z "$old_hash" || -z "$new_hash" ]]; then
+              echo "Empreinte absente pour $name ; publication annulée." >&2
+              exit 1
+            fi
+            if [[ "$old_hash" != "$new_hash" ]]; then
+              changed_count=$((changed_count + 1))
+            fi
+          done
+
+          if [[ "$changed_count" -eq 0 ]]; then
+            echo "Les ZIP R2 sont déjà ceux de la dernière publication GitHub."
+            save_state
+            exit 0
+          fi
+          if [[ "$changed_count" -ne 3 ]]; then
+            echo "Seulement $changed_count archive(s) sur 3 ont changé ; publication suspendue jusqu'à la disponibilité d'un lot complet." >&2
+            exit 1
+          fi
+
+          checksum_id="$(sha256sum "$dist/SHA256SUMS.txt" | cut -c1-10)"
+          timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
+          tag="r2-sync-$timestamp-$checksum_id"
+          title="SciencesLab — Synchronisation $timestamp"
+          notes="$RUNNER_TEMP/release-notes.md"
+          cat > "$notes" <<EOF
+          Archives SciencesLab synchronisées automatiquement depuis Cloudflare R2.
+          Les trois ZIP ont été contrôlés et leurs empreintes SHA-256 sont fournies ci-dessous.
+          La version web reste disponible sur https://scienceslab-stradi.pages.dev/.
+          EOF
+
+          gh release create "$tag" --draft --title "$title" --notes-file "$notes" --repo "$REPO"
+          gh release upload "$tag" \
+            "$dist/SciencesLab-Windows-x64.zip" \
+            "$dist/SciencesLab-Mac-Apple-Silicon.zip" \
+            "$dist/SciencesLab-Mac-Intel.zip" \
+            "$dist/SHA256SUMS.txt" --repo "$REPO"
+
+          verified="$RUNNER_TEMP/scienceslab-verified"
+          mkdir -p "$verified"
+          gh release download "$tag" --pattern "*.zip" --pattern "SHA256SUMS.txt" \
+            --dir "$verified" --repo "$REPO"
+          cmp "$dist/SHA256SUMS.txt" "$verified/SHA256SUMS.txt"
+          for name in "${files[@]}"; do
+            cmp "$dist/$name" "$verified/$name"
+          done
+
+          gh release edit "$tag" --draft=false --latest --repo "$REPO"
+          save_state
+          echo "Publication terminée : $tag"
