@@ -57,7 +57,7 @@ jobs:
             mkdir -p .github
             cp "$state_file" "$released_file"
             rm -f "$candidate_file"
-            git add "$released_file" "$candidate_file"
+            git add -A .github
             if ! git diff --cached --quiet; then
               git config user.name "github-actions[bot]"
               git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -134,7 +134,7 @@ jobs:
 
           checksum_id="$(sha256sum "$dist/SHA256SUMS.txt" | cut -c1-10)"
           timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
-          tag="r2-sync-$timestamp-$checksum_id"
+          tag="r2-sync-$timestamp-$checksum_id-${GITHUB_RUN_ID}"
           title="SciencesLab — Synchronisation $timestamp"
           notes="$RUNNER_TEMP/release-notes.md"
           cat > "$notes" <<EOF
