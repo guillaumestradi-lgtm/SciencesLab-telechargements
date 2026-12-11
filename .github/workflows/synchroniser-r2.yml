@@ -95,7 +95,7 @@ jobs:
 
           dist="$RUNNER_TEMP/scienceslab-r2"
           for name in "${files[@]}"; do
-            expected_etag="$(awk -F '\\t' -v file="$name" '$1 == file { print $2 }' "$state_file")"
+            expected_etag="$(awk -F '\t' -v file="$name" '$1 == file { print $2 }' "$state_file")"
             curl --fail --silent --show-error --location --retry 3 \
               --header "If-Match: $expected_etag" \
               --output "$dist/$name" "$base_url/$name"
