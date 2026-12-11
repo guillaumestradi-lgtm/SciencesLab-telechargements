@@ -45,7 +45,7 @@ jobs:
             headers="$RUNNER_TEMP/headers-$name.txt"
             curl --fail --silent --show-error --location --head --retry 3 \
               --dump-header "$headers" --output /dev/null "$base_url/$name"
-            etag="$(awk 'BEGIN { IGNORECASE=1 } /^etag:/ { value=$0 } END { gsub(/\r/, "", value); sub(/^[^:]*:[[:space:]]*/, "", value); gsub(/"/, "", value); print value }' "$headers")"
+            etag="$(awk 'BEGIN { IGNORECASE=1 } /^etag:/ { value=$0 } END { gsub(/\r/, "", value); sub(/^[^:]*:[[:space:]]*/, "", value); print value }' "$headers")"
             if [[ -z "$etag" ]]; then
               echo "En-tête ETag absent pour $name." >&2
               exit 1
@@ -95,7 +95,9 @@ jobs:
 
           dist="$RUNNER_TEMP/scienceslab-r2"
           for name in "${files[@]}"; do
+            expected_etag="$(awk -F '\\t' -v file="$name" '$1 == file { print $2 }' "$state_file")"
             curl --fail --silent --show-error --location --retry 3 \
+              --header "If-Match: $expected_etag" \
               --output "$dist/$name" "$base_url/$name"
             unzip -tq "$dist/$name"
           done
