@@ -1,3 +1,3 @@
-SciencesLab-Windows-x64.zip	"b9d22c83895738c5a6e001aac2485346"
-SciencesLab-Mac-Apple-Silicon.zip	"8d9f5edde2e73227c834127ce158a9b8"
-SciencesLab-Mac-Intel.zip	"e6eefb03e631037040fa3c4ef4113eba"
+SciencesLab-Windows-x64.zip	"3a015f8185e40e0ad2987b3c652f86f8"
+SciencesLab-Mac-Apple-Silicon.zip	"bf0057421c9e555c0170840771b5dc5f"
+SciencesLab-Mac-Intel.zip	"76e6e20a61614cb69899b1341fe6d360"
